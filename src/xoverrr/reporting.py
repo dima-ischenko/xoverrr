@@ -84,6 +84,7 @@ class CheckResult:
     run_id: str
     check_type: str  # CHECK_TYPE_SAMPLES, CHECK_TYPE_COUNTS_GROUP_BY_DATE, ...
     status: str
+    error_message: Optional[str] = None
     check_name: Optional[str] = None
     check_tags: Optional[Dict[str, Any]] = None
     report: Optional[str] = None
@@ -149,6 +150,7 @@ class CheckResult:
             'run_id': self.run_id,
             'check_type': self.check_type,
             'status': self.status,
+            'error_message': self.error_message,
             'check_name': self.check_name,
             'check_tags': self.check_tags,
             'report': self.report,
@@ -213,6 +215,7 @@ def build_check_result(
     stats: Optional[CheckStats],
     details: Optional[CheckDetails],
     check_type: str,
+    error_message: Optional[str] = None,
     check_name: Optional[str] = None,
     check_tags: Optional[Dict[str, Any]] = None,
     source_table: Optional[str] = None,
@@ -228,6 +231,7 @@ def build_check_result(
         run_id=run_id,
         check_type=check_type,
         status=status,
+        error_message=error_message,
         check_name=check_name,
         check_tags=check_tags,
         report=report,

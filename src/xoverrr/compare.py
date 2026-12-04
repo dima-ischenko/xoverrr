@@ -310,10 +310,10 @@ def safe_remove_zeros(x):
 def prepare_dataframe(df: pd.DataFrame) -> pd.DataFrame:
     """Prepare a DataFrame for comparison by handling nulls and empty strings."""
     df = df.map(safe_remove_zeros)
-
+    # Cast before fillna: pandas 3+ rejects a string fill on numeric dtypes.
+    df = df.astype(object)
     df = df.fillna(NULL_REPLACEMENT)
     df = df.replace(r'(?i)^(None|nan|NaN|NaT|\s*)$', NULL_REPLACEMENT, regex=True)
-
     df = df.astype(str)
 
     return df

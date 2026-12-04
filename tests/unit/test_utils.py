@@ -1,4 +1,5 @@
 import time
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -28,7 +29,9 @@ class TestUtils:
             }
         )
 
-        result = prepare_dataframe(df)
+        with warnings.catch_warnings():
+            warnings.simplefilter('error')
+            result = prepare_dataframe(df)
 
         assert result.shape == df.shape
         assert result['col1'].iloc[2] == 'N/A'

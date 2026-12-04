@@ -4,7 +4,7 @@ import pytest
 from xoverrr.adapters.postgres import PostgresAdapter
 from xoverrr.checks.aggregates import resolve_aggregate_relation
 from xoverrr.compare import prepare_dataframe
-from xoverrr.constants import (CHECK_FAILED, CHECK_SUCCESS,
+from xoverrr.constants import (CHECK_ERROR, CHECK_FAILED, CHECK_SUCCESS,
                                CHECK_TYPE_AGGREGATES)
 from xoverrr.core import DataQualityChecker
 from xoverrr.models import DataReference, DBMSType
@@ -35,9 +35,7 @@ def test_adapter_builds_aggregate_sql():
         sum_columns=['amount'],
         table='sales.orders',
     )
-    assert table_sql == (
-        'SELECT\n    sum(amount) as sum_amount\nFROM sales.orders'
-    )
+    assert table_sql == ('SELECT\n    sum(amount) as sum_amount\nFROM sales.orders')
 
 
 def test_adapter_count_only_and_validation():
@@ -86,9 +84,11 @@ def _checker():
         CHECK_SUCCESS: 0,
         CHECK_FAILED: 0,
         'skipped': 0,
+        CHECK_ERROR: 0,
         'tables_success': set(),
         'tables_failed': set(),
         'tables_skipped': set(),
+        'tables_error': set(),
         'start_time': '2024-01-01 00:00:00',
         'end_time': None,
     }
