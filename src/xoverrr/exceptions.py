@@ -4,6 +4,12 @@ class DQCheckException(Exception):
     pass
 
 
+def format_exception_message(exc: BaseException) -> str:
+    """Return a persistable exception message, falling back to the type name."""
+    message = str(exc).strip()
+    return message or type(exc).__name__
+
+
 class MetadataError(DQCheckException):
     """Raised when metadata cannot be read or interpreted."""
 

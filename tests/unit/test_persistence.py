@@ -7,6 +7,7 @@ from sqlalchemy import create_engine
 from xoverrr import constants as ct
 from xoverrr.adapters.base import PERSIST_INSERTED_AT_COLUMN
 from xoverrr.core import DataQualityChecker
+from xoverrr.exceptions import QueryExecutionError, format_exception_message
 from xoverrr.models import DataReference
 from xoverrr.persistence import (CheckResultPersister, CheckRunTimings,
                                  build_run_id, normalize_persist_result,
@@ -162,6 +163,7 @@ def test_persist_writes_to_results_engine():
     assert row['run_id'] == RUN_ID
     assert row['check_type'] == ct.CHECK_TYPE_COUNTS_GROUP_BY_DATE
     assert row['status'] == 'failed'
+    assert row['error_message'] is None or pd.isna(row['error_message'])
     assert row['report'] == 'COUNT REPORT'
     assert row['stats_final_score'] == 100.0
     assert row['source_table'] == 'public.a'
@@ -298,6 +300,10 @@ def test_oracle_persist_type_map_uses_native_types():
         adapter._format_persist_column('source_query', 'text', 'run_id')
         == 'source_query VARCHAR2(4000)'
     )
+    assert (
+        adapter._format_persist_column('error_message', 'text', 'run_id')
+        == 'error_message VARCHAR2(4000)'
+    )
 
 
 def test_oracle_persist_insert_avoids_ora_24816_for_large_varchar_binds():
@@ -324,6 +330,40 @@ def test_oracle_persist_insert_avoids_ora_24816_for_large_varchar_binds():
     assert insert_sql.endswith(':report)')
     assert len(bind_record['report'].encode('utf-8')) > 4000
     assert len(bind_record['details_issue_row_examples_json'].encode('utf-8')) <= 4000
+
+
+def test_oracle_persist_trims_error_message_to_varchar2_limit():
+    from xoverrr.adapters.oracle import OracleAdapter
+
+    adapter = OracleAdapter()
+    oversized_error = 'Query failed: ' + ('x' * 5000)
+    record = {
+        'status': ct.CHECK_ERROR,
+        'error_message': oversized_error,
+        'report': 'REPORT ' + ('R' * 8000),
+    }
+    column_types = {
+        'status': 'string',
+        'error_message': 'text',
+        'report': 'text',
+    }
+
+    insert_sql, bind_record = adapter._build_persist_insert(
+        DataReference('dq_results'), record, column_types
+    )
+
+    assert len(oversized_error.encode('utf-8')) > adapter.PERSIST_VARCHAR2_MAX_LENGTH
+    assert (
+        len(bind_record['error_message'].encode('utf-8'))
+        <= adapter.PERSIST_VARCHAR2_MAX_LENGTH
+    )
+    assert bind_record['error_message'] == oversized_error.encode('utf-8')[
+        : adapter.PERSIST_VARCHAR2_MAX_LENGTH
+    ].decode('utf-8', errors='ignore')
+    assert (
+        len(bind_record['report'].encode('utf-8')) > adapter.PERSIST_VARCHAR2_MAX_LENGTH
+    )
+    assert insert_sql.endswith(':report)')
 
 
 def test_persist_writes_oversized_json_details():
@@ -372,6 +412,7 @@ def test_persist_returns_false_on_storage_error():
     )
 
     assert persister.persist(result, DataReference('dq_results_boom')) is False
+    assert persister.last_error
 
 
 def test_persist_returns_false_when_engine_is_missing():
@@ -391,6 +432,7 @@ def test_persist_returns_false_when_engine_is_missing():
 
     assert persister.persist(result) is True
     assert persister.persist(result, DataReference('dq_results')) is False
+    assert 'results_engine is not configured' in persister.last_error
 
 
 def _checker_for_finalize(persister) -> DataQualityChecker:
@@ -406,6 +448,8 @@ def _checker_for_finalize(persister) -> DataQualityChecker:
 
 def test_finalize_check_fails_status_when_persist_fails():
     class FailingPersister:
+        last_error = 'Unable to persist check result to storage engine: boom'
+
         def persist(self, *args, **kwargs):
             return False
 
@@ -423,8 +467,35 @@ def test_finalize_check_fails_status_when_persist_fails():
     )
 
     assert result.run_id == RUN_ID
-    assert result.status == ct.CHECK_FAILED
+    assert result.status == ct.CHECK_ERROR
+    assert result.error_message == FailingPersister.last_error
     assert result.report == 'FULL TEXT REPORT'
+
+
+def test_finalize_check_keeps_existing_error_message_when_persist_fails():
+    class FailingPersister:
+        last_error = 'Unable to persist check result to storage engine: boom'
+
+        def persist(self, *args, **kwargs):
+            return False
+
+    checker = _checker_for_finalize(FailingPersister())
+    original_error = 'Query failed: relation does not exist'
+    result = checker._finalize_check(
+        status=ct.CHECK_ERROR,
+        report=None,
+        stats=None,
+        details=None,
+        check_type=ct.CHECK_TYPE_SAMPLES,
+        persist_result=DataReference('dq_results'),
+        report_output_format=ct.REPORT_OUTPUT_FORMAT_TEXT,
+        error_message=original_error,
+        source_table='public.a',
+        target_table='public.b',
+    )
+
+    assert result.status == ct.CHECK_ERROR
+    assert result.error_message == original_error
 
 
 def test_finalize_check_keeps_status_when_persist_succeeds():
@@ -471,6 +542,122 @@ def test_persist_uses_check_timezone_column():
     stored = pd.read_sql('select * from dq_results_tz', results_engine)
     assert 'timezone' not in stored.columns
     assert stored.iloc[0]['check_timezone'] == 'Europe/Athens'
+
+
+def test_persist_writes_error_message():
+    results_engine = create_engine('sqlite:///:memory:')
+    persister = CheckResultPersister(results_engine=results_engine)
+    error_message = 'Query failed: relation "missing" does not exist'
+    result = build_check_result(
+        run_id=RUN_ID,
+        timestamp=RUN_STARTED_AT,
+        timezone='UTC',
+        status=ct.CHECK_ERROR,
+        report=None,
+        stats=None,
+        details=None,
+        check_type=ct.CHECK_TYPE_SAMPLES,
+        error_message=error_message,
+        source_table='public.a',
+        target_table='public.b',
+    )
+
+    persister.persist(result, DataReference('dq_results_error'))
+
+    stored = pd.read_sql('select * from dq_results_error', results_engine)
+    row = stored.iloc[0]
+    assert row['status'] == ct.CHECK_ERROR
+    assert row['error_message'] == error_message
+
+
+def _checker_for_run_check() -> DataQualityChecker:
+    checker = DataQualityChecker.__new__(DataQualityChecker)
+    checker.timezone = 'UTC'
+    checker.result_persister = CheckResultPersister(None)
+    checker.check_stats = {
+        'checked': 0,
+        ct.CHECK_SUCCESS: 0,
+        ct.CHECK_FAILED: 0,
+        ct.CHECK_SKIPPED: 0,
+        ct.CHECK_ERROR: 0,
+        'tables_success': set(),
+        'tables_failed': set(),
+        'tables_skipped': set(),
+        'tables_error': set(),
+        'start_time': RUN_STARTED_AT,
+        'end_time': None,
+    }
+    return checker
+
+
+def test_format_exception_message_falls_back_to_type_name():
+    class EmptyError(Exception):
+        def __str__(self):
+            return '   '
+
+    assert format_exception_message(EmptyError()) == 'EmptyError'
+    assert format_exception_message(QueryExecutionError('Query failed: boom')) == (
+        'Query failed: boom'
+    )
+
+
+def test_run_check_exception_returns_error_status_and_message():
+    checker = _checker_for_run_check()
+    error_message = 'Query failed: relation "missing" does not exist'
+
+    def boom(_checker, **_kwargs):
+        raise QueryExecutionError(error_message)
+
+    result = checker._run_check(
+        impl=boom,
+        check_type=ct.CHECK_TYPE_SAMPLES,
+        check_name='broken_check',
+        persist_result=None,
+        check_tags=None,
+        report_output_format=ct.REPORT_OUTPUT_FORMAT_TEXT,
+        fail_message='Samples check failed',
+        stats_table=DataReference('a', 'public'),
+        source_table='public.a',
+        target_table='public.b',
+    )
+
+    assert result.status == ct.CHECK_ERROR
+    assert result.error_message == error_message
+    assert result.stats is None
+    assert checker.check_stats[ct.CHECK_ERROR] == 1
+    assert 'public.a' in checker.check_stats['tables_error']
+    payload = result.to_dict()
+    assert payload['status'] == ct.CHECK_ERROR
+    assert payload['error_message'] == error_message
+
+
+def test_run_check_exception_persists_error_message():
+    results_engine = create_engine('sqlite:///:memory:')
+    checker = _checker_for_run_check()
+    checker.result_persister = CheckResultPersister(results_engine=results_engine)
+    error_message = 'Query failed: syntax error'
+
+    def boom(_checker, **_kwargs):
+        raise QueryExecutionError(error_message)
+
+    result = checker._run_check(
+        impl=boom,
+        check_type=ct.CHECK_TYPE_SAMPLES,
+        check_name='broken_check',
+        persist_result=DataReference('dq_results_check_error'),
+        check_tags=None,
+        report_output_format=ct.REPORT_OUTPUT_FORMAT_JSON,
+        fail_message='Samples check failed',
+        source_table='public.a',
+        target_table='public.b',
+    )
+
+    assert result.status == ct.CHECK_ERROR
+    stored = pd.read_sql('select * from dq_results_check_error', results_engine)
+    row = stored.iloc[0]
+    assert row['status'] == ct.CHECK_ERROR
+    assert row['error_message'] == error_message
+    assert row['check_name'] == 'broken_check'
 
 
 def test_normalize_persist_result():

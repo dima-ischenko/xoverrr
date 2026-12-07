@@ -16,6 +16,7 @@ from .checks.sniff import run_sniff_query
 from .checks.total_counts import run_total_counts
 from .chunking import unpack_date_range, validate_date_window_args
 from .compare import compare_dataframes, validate_dataframe_size
+from .exceptions import format_exception_message
 from .logger import app_logger
 from .models import DataReference, DBMSType
 from .persistence import (CheckResultPersister, CheckRunTimings, build_run_id,
@@ -87,9 +88,11 @@ class DataQualityChecker:
             ct.CHECK_SUCCESS: 0,
             ct.CHECK_FAILED: 0,
             ct.CHECK_SKIPPED: 0,
+            ct.CHECK_ERROR: 0,
             'tables_success': set(),
             'tables_failed': set(),
             'tables_skipped': set(),
+            'tables_error': set(),
             'start_time': pd.Timestamp.now().strftime(ct.DATETIME_FORMAT),
             'end_time': None,
         }
@@ -105,6 +108,8 @@ class DataQualityChecker:
                 self.check_stats['tables_failed'].add(source_table.full_name)
             elif status == ct.CHECK_SKIPPED:
                 self.check_stats['tables_skipped'].add(source_table.full_name)
+            elif status == ct.CHECK_ERROR:
+                self.check_stats['tables_error'].add(source_table.full_name)
 
     def check_counts_group_by_date(
         self,
@@ -542,13 +547,13 @@ class DataQualityChecker:
             )
             self._update_stats(result.status, stats_table)
             return result
-        except Exception:
+        except Exception as exc:
             app_logger.exception(fail_message)
             fields = dict(identity_fields)
             if identity is not None:
                 fields.update(identity)
             result = self._finalize_check(
-                status=ct.CHECK_FAILED,
+                status=ct.CHECK_ERROR,
                 report=None,
                 stats=None,
                 details=None,
@@ -556,6 +561,7 @@ class DataQualityChecker:
                 persist_result=persist_result,
                 report_output_format=report_output_format,
                 check_tags=check_tags,
+                error_message=format_exception_message(exc),
                 **fields,
             )
             self._update_stats(result.status, stats_table)
@@ -572,6 +578,7 @@ class DataQualityChecker:
         persist_result: Optional[DataReference] = None,
         report_output_format: str,
         check_tags: Optional[Dict] = None,
+        error_message: Optional[str] = None,
         source_table: Optional[str] = None,
         target_table: Optional[str] = None,
         source_query: Optional[str] = None,
@@ -591,6 +598,7 @@ class DataQualityChecker:
             stats=stats,
             details=details,
             check_type=check_type,
+            error_message=error_message,
             check_name=self._active_check_name,
             check_tags=check_tags,
             source_table=source_table,
@@ -603,8 +611,13 @@ class DataQualityChecker:
         )
         persist_ok = self.result_persister.persist(result, persist_result)
         if not persist_ok:
-            status = ct.CHECK_FAILED
+            status = ct.CHECK_ERROR
             result.status = status
+            if not result.error_message:
+                result.error_message = (
+                    getattr(self.result_persister, 'last_error', None)
+                    or 'Unable to persist check result'
+                )
         app_logger.info(
             f'Check run finished: run_id={self._active_run_id} status={status}'
         )

@@ -27,6 +27,7 @@ DEFAULT_TZ = 'UTC'
 CHECK_SUCCESS = 'success'
 CHECK_FAILED = 'failed'
 CHECK_SKIPPED = 'skipped'
+CHECK_ERROR = 'error'
 
 # Check types
 CHECK_TYPE_COUNTS_GROUP_BY_DATE = 'counts_group_by_date'

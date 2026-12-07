@@ -70,7 +70,8 @@ Every method returns a `CheckResult`:
 
 | Field | Meaning |
 |-------|---------|
-| `result.status` | `success`, `failed`, or `skipped` |
+| `result.status` | `success`, `failed`, `skipped`, or `error` |
+| `result.error_message` | Exception text when `status` is `error`; otherwise `None` |
 | `result.report` | A human-readable text report, or JSON if that format was requested |
 | `result.stats` | Scores and counts (`final_score`, `final_diff_score`, and row totals) |
 | `result.details` | Examples of mismatches |
@@ -83,8 +84,9 @@ Most methods fail when `final_diff_score` exceeds `tolerance_pct` (the default i
 | Status | Meaning |
 |--------|---------|
 | `success` | Within tolerance, or an exact match |
-| `failed` | Above tolerance, or the run encountered an error |
+| `failed` | Above tolerance (a data-quality discrepancy) |
 | `skipped` | Nothing to compare (for example, when both sides are empty) |
+| `error` | The run encountered a technical error (query failure, persistence failure, and so on). See `result.error_message`. |
 
 ---
 
@@ -136,7 +138,7 @@ These four options behave identically on every check method. They are repeated i
 | Parameter | Required | Default | Description |
 |-----------|----------|---------|-------------|
 | `check_name` | No | `None` | Label attached to the result and, if persistence is enabled, to the stored row. |
-| `persist_result` | No | `None` | `DataReference` of a results table. Requires `results_engine`. A failed write marks the check as `failed`. |
+| `persist_result` | No | `None` | `DataReference` of a results table. Requires `results_engine`. A failed write marks the check as `error`. |
 | `check_tags` | No | `None` | Additional labels, for example `{"env": "prod"}`. |
 | `report_output_format` | No | `'text'` | `'text'` or `'json'`. |
 
@@ -483,7 +485,8 @@ On `check_samples`, `check_counts_group_by_date`, `check_total_counts`, `check_c
 
 ## Saving results
 
-Set `results_engine` on the checker and pass `persist_result=DataReference(...)` on the check. The schema must already exist; the table is created if it is missing. One row is written per run (status, statistics, details, and the report). If persistence was requested and the write fails, the check is marked `failed`.
+Set `results_engine` on the checker and pass `persist_result=DataReference(...)` on the check. The schema must already exist; the table is created if it is missing. One row is written per run (status, statistics, details, the report, and `error_message` when the run hits a technical error). If persistence was requested and the write fails, the check is marked `error`.
+
 
 ---
 

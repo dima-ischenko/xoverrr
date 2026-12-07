@@ -228,6 +228,7 @@ class CheckResultPersister:
 
     def __init__(self, results_engine: Optional[Engine] = None):
         self.results_engine = results_engine
+        self.last_error: Optional[str] = None
         self.adapters = {
             DBMSType.ORACLE: OracleAdapter(),
             DBMSType.POSTGRESQL: PostgresAdapter(),
@@ -242,14 +243,17 @@ class CheckResultPersister:
         """Write ``result`` to ``table_ref``.
 
         Returns False if a table was given and the write did not succeed.
+        On failure, ``last_error`` holds the reason.
         """
+        self.last_error = None
         table_ref = normalize_persist_result(table_ref)
         if table_ref is None:
             return True
         if self.results_engine is None:
-            app_logger.warning(
+            self.last_error = (
                 'Unable to persist check result: results_engine is not configured'
             )
+            app_logger.warning(self.last_error)
             return False
         return self._persist_to_db(result, table_ref)
 
@@ -273,9 +277,8 @@ class CheckResultPersister:
             app_logger.info(f'Check result persisted to {table_ref.full_name}')
             return True
         except Exception as exc:
-            app_logger.warning(
-                f'Unable to persist check result to storage engine: {exc}'
-            )
+            self.last_error = f'Unable to persist check result to storage engine: {exc}'
+            app_logger.warning(self.last_error)
             return False
 
     def _build_db_record(
@@ -331,6 +334,7 @@ class CheckResultPersister:
         add('run_id', PERSIST_COL_SHORT_STRING)
         add('check_name', PERSIST_COL_NAME)
         add('status', PERSIST_COL_STRING)
+        add('error_message', PERSIST_COL_TEXT)
         add('stats_final_score', PERSIST_COL_FLOAT)
         add('stats_final_diff_score', PERSIST_COL_FLOAT)
         add('run_started_at', PERSIST_COL_DATETIME)
