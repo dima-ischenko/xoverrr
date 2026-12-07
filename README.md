@@ -487,18 +487,6 @@ On `check_samples`, `check_counts_group_by_date`, `check_total_counts`, `check_c
 
 Set `results_engine` on the checker and pass `persist_result=DataReference(...)` on the check. The schema must already exist; the table is created if it is missing. One row is written per run (status, statistics, details, the report, and `error_message` when the run hits a technical error). If persistence was requested and the write fails, the check is marked `error`.
 
-Existing results tables created before `error_message` was added must be altered by hand. Replace `<results_table>` with the persist table name:
-
-```sql
--- PostgreSQL
-ALTER TABLE <results_table> ADD COLUMN IF NOT EXISTS error_message TEXT;
-
--- Oracle
-ALTER TABLE <results_table> ADD error_message VARCHAR2(4000);
-
--- ClickHouse
-ALTER TABLE <results_table> ADD COLUMN IF NOT EXISTS error_message Nullable(String);
-```
 
 ---
 
